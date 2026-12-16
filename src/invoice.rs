@@ -73,6 +73,8 @@ pub struct Invoice {
     pub due_date: DateString,
     pub items: Vec<LineItem>,
     pub conditions: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voided: Option<DateString>,
 }
 
 impl Invoice {
@@ -124,6 +126,34 @@ impl Invoice {
         Ok(next)
     }
 
+    pub fn is_voided(&self) -> bool {
+        self.voided.is_some()
+    }
+
+    pub fn ensure_editable(&self) -> anyhow::Result<()> {
+        if self.is_voided() {
+            anyhow::bail!("invoice {} is voided and cannot be edited", self.number);
+        }
+        Ok(())
+    }
+
+    pub fn void(&mut self, date: DateString) -> anyhow::Result<()> {
+        if let Some(existing) = &self.voided {
+            anyhow::bail!("invoice {} was already voided on {}", self.number, existing);
+        }
+        let invoice_date: time::Date = self
+            .date
+            .clone()
+            .try_into()
+            .context("parsing invoice date")?;
+        let void_date: time::Date = date.clone().try_into().context("parsing void date")?;
+        if void_date < invoice_date {
+            anyhow::bail!("void date {} is before invoice date {}", date, self.date);
+        }
+        self.voided = Some(date);
+        Ok(())
+    }
+
     pub fn edit_yaml(&self) -> anyhow::Result<Self> {
         let yaml = serde_yaml::to_string(&self).context("serializing invoice")?;
 
@@ -161,7 +191,9 @@ impl Invoice {
 
         let mut invoice = if Self::exists(invoice_number, config)? {
             // Load invoice if number already exists
-            Self::load(invoice_number, config)?
+            let existing = Self::load(invoice_number, config)?;
+            existing.ensure_editable()?;
+            existing
         } else {
             // Otherwise, create from scratch
             print_header(&format!("Create invoice {}", invoice_number));
@@ -214,6 +246,7 @@ impl Invoice {
                 due_date: due_date_string,
                 items,
                 conditions,
+                voided: None,
             }
         };
 
@@ -418,6 +451,73 @@ mod test {
     use rust_decimal::Decimal;
     use time::macros::date;
 
+    fn voidable_invoice() -> Invoice {
+        Invoice {
+            number: 5,
+            project_ref: Id::new("Manhattan".to_owned()),
+            date: date!(2023 - 02 - 17).try_into().unwrap(),
+            due_date: date!(2023 - 02 - 24).try_into().unwrap(),
+            items: Vec::new(),
+            conditions: None,
+            voided: None,
+        }
+    }
+
+    #[test]
+    fn test_deserialize_without_voided() -> anyhow::Result<()> {
+        let yaml = "number: 5\nproject_ref: Manhattan\ndate: 2023-02-17\ndue_date: 2023-02-24\nitems: []\n";
+        let actual: Invoice = serde_yaml::from_str(yaml)?;
+        assert_eq!(actual.voided, None);
+        Ok(())
+    }
+
+    #[test]
+    fn test_serialize_voided() -> anyhow::Result<()> {
+        let mut invoice = voidable_invoice();
+        invoice.void(date!(2023 - 03 - 01).try_into()?)?;
+        let yaml = serde_yaml::to_string(&invoice)?;
+        assert!(yaml.ends_with("voided: 2023-03-01\n"), "{yaml}");
+        let reparsed: Invoice = serde_yaml::from_str(&yaml)?;
+        assert_eq!(reparsed, invoice);
+        Ok(())
+    }
+
+    #[test]
+    fn test_void_twice_errors() -> anyhow::Result<()> {
+        let mut invoice = voidable_invoice();
+        let first: DateString = date!(2023 - 03 - 01).try_into()?;
+        invoice.void(first.clone())?;
+        assert!(invoice.void(date!(2023 - 03 - 05).try_into()?).is_err());
+        assert_eq!(invoice.voided, Some(first));
+        Ok(())
+    }
+
+    #[test]
+    fn test_void_before_invoice_date_errors() -> anyhow::Result<()> {
+        let mut invoice = voidable_invoice();
+        assert!(invoice.void(date!(2023 - 02 - 01).try_into()?).is_err());
+        assert_eq!(invoice.voided, None);
+        assert!(!invoice.is_voided());
+        Ok(())
+    }
+
+    #[test]
+    fn test_void_same_day_ok() -> anyhow::Result<()> {
+        let mut invoice = voidable_invoice();
+        invoice.void(date!(2023 - 02 - 17).try_into()?)?;
+        assert!(invoice.is_voided());
+        Ok(())
+    }
+
+    #[test]
+    fn test_ensure_editable_rejects_voided() -> anyhow::Result<()> {
+        let mut invoice = voidable_invoice();
+        assert!(invoice.ensure_editable().is_ok());
+        invoice.void(date!(2023 - 03 - 01).try_into()?)?;
+        assert!(invoice.ensure_editable().is_err());
+        Ok(())
+    }
+
     #[test]
     fn test_serialize_invoice() -> anyhow::Result<()> {
         let invoice = Invoice {
@@ -427,6 +527,7 @@ mod test {
             due_date: date!(2023 - 02 - 24).try_into()?,
             items: Vec::new(),
             conditions: None,
+            voided: None,
         };
 
         let expected = r#"number: 5
@@ -459,6 +560,7 @@ items: []
             due_date: date!(2023 - 02 - 24).try_into()?,
             items: Vec::new(),
             conditions: None,
+            voided: None,
         };
 
         let actual: Invoice = serde_yaml::from_str(yaml)?;
@@ -510,6 +612,7 @@ items: []
                 ]
                 .to_vec(),
                 conditions: None,
+                voided: None,
             },
             project: Project {
                 name: "Test Project #1".to_owned().into(),

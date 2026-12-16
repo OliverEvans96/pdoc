@@ -99,6 +99,7 @@ pub fn sample_invoice(project_ref: Id) -> anyhow::Result<Invoice> {
             unit_price: PriceUSD::from_str("10.30")?,
         }],
         conditions: None,
+        voided: None,
     })
 }
 
