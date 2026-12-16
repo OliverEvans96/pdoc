@@ -32,6 +32,17 @@
 
         allDeps = with pkgs; [ openssl ];
 
+        # TeX toolchain for the PDF workflow: needed by the integration tests
+        # (tests/pdf_workflow.rs, which require latexmk) and in the dev shell.
+        texEnv = pkgs.texliveMedium.withPackages (ps: with ps; [
+          latexmk
+          lato
+          fontaxes # lato's [default] option loads it
+          tfrupee
+          datenumber
+          footmisc
+        ]);
+
         texFilter = path: _type: builtins.match ".*tex$" path != null;
         clsFilter = path: _type: builtins.match ".*cls$" path != null;
         finalSourceFilter = path: type:
@@ -46,6 +57,12 @@
         crateCfg = {
           src = cleanedSource;
           nativeBuildInputs = allDeps;
+          # crane runs `cargo test` in the sandbox; the PDF tests shell out to latexmk.
+          nativeCheckInputs = [ texEnv ];
+          # latexmk/fontconfig need a writable HOME for their caches.
+          preCheck = ''
+            export HOME=$TMPDIR
+          '';
         };
 
         crate = (craneLib.buildPackage (crateCfg // {
@@ -68,14 +85,7 @@
               pkg-config
               rust-analyzer
               maturin
-              (texliveMedium.withPackages (ps: with ps; [
-                latexmk
-                lato
-                fontaxes
-                tfrupee
-                datenumber
-                footmisc
-              ]))
+              texEnv
             ]) ++ allDeps;
           };
           default = rust;
