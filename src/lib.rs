@@ -4,9 +4,7 @@ use cli::print_title;
 use config::Config;
 use project::Project;
 
-use crate::{
-    client::Client, date::DateString, invoice::Invoice, receipt::Receipt, storage::find_invoice,
-};
+use crate::{client::Client, date::DateString, invoice::Invoice, receipt::Receipt};
 
 pub mod address;
 pub mod cli;
@@ -96,14 +94,22 @@ fn generate_invoice(config: &Config, show_tex: bool) -> anyhow::Result<()> {
 }
 
 fn void_invoice(config: &Config, number: Option<u32>, show_tex: bool) -> anyhow::Result<()> {
+    let receipt_nums = Receipt::list(config).context("listing receipts")?;
+
     let number = match number {
         Some(number) => number,
         None => {
             let mut open_numbers = Vec::new();
             for n in Invoice::list(config).context("listing invoices")? {
-                let invoice = Invoice::load(n, config).context("loading invoice")?;
-                if !invoice.is_voided() {
-                    open_numbers.push(n);
+                // One unreadable invoice must not block voiding the others.
+                match Invoice::load(n, config) {
+                    Ok(invoice) => {
+                        if !invoice.is_voided() && invoice.ensure_no_receipt(&receipt_nums).is_ok()
+                        {
+                            open_numbers.push(n);
+                        }
+                    }
+                    Err(err) => eprintln!("warning: skipping invoice {}: {:#}", n, err),
                 }
             }
             open_numbers.sort_unstable();
@@ -116,10 +122,14 @@ fn void_invoice(config: &Config, number: Option<u32>, show_tex: bool) -> anyhow:
         }
     };
 
-    let invoice = find_invoice(number, config).context("finding invoice")?;
+    if !Invoice::exists(number, config).context("checking invoice exists")? {
+        anyhow::bail!("invoice {} not found", number);
+    }
+    let invoice = Invoice::load(number, config).context("loading invoice")?;
     if invoice.is_voided() {
         anyhow::bail!("invoice {} is already voided", number);
     }
+    invoice.ensure_no_receipt(&receipt_nums)?;
 
     let paid = inquire::Confirm::new("Has any payment been received on this invoice?")
         .with_default(false)
@@ -129,7 +139,11 @@ fn void_invoice(config: &Config, number: Option<u32>, show_tex: bool) -> anyhow:
         anyhow::bail!("voiding invoices with payments received is not supported (no refunds)");
     }
 
+    // Convert the invoice `DateString` to the `chrono` type used by inquire.
+    let min_date = chrono::NaiveDate::parse_from_str(&invoice.date.to_string(), "%Y-%m-%d")
+        .context("parsing invoice date")?;
     let chrono_date = inquire::DateSelect::new("Void date:")
+        .with_min_date(min_date)
         .prompt()
         .context("reading void date from user input")?;
     // Convert `chrono::Date` to `DateString`.

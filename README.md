@@ -30,6 +30,6 @@ Integration tests that exercise PDF generation also require `latexmk` on `PATH` 
 
 `pdoc void [number]` marks an invoice void. It records `voided: <date>` in the invoice YAML, renders a PDF with a diagonal VOID overlay (`Invoice_<Name>_<n>_VOID.pdf`), and writes a reversing beancount entry (`Invoice_<n>_void.beancount`) dated the void date with both amounts negated. The original PDF and beancount file are left untouched. A voided invoice cannot be edited, and its number is never reused.
 
-Only unpaid invoices can be voided; `pdoc void` asks whether any payment has been received and aborts if so (refunds are not supported).
+Only unpaid invoices can be voided. Invoices that already have a receipt are refused (and omitted from the interactive picker). For payments not recorded as a receipt, `pdoc void` asks whether any payment has been received and aborts if so (refunds are not supported).
 
 Tip: if you issue a replacement invoice, add "Supersedes invoice #N" to its terms and conditions.

@@ -24,7 +24,11 @@ fn invoice_full_workflow_produces_pdf_and_beancount() -> anyhow::Result<()> {
 
     let invoices_dir = get_invoices_dir(&config)?;
     let invoice_yaml = invoices_dir.join("17.yaml");
-    assert!(invoice_yaml.is_file(), "expected invoice yaml at {:?}", invoice_yaml);
+    assert!(
+        invoice_yaml.is_file(),
+        "expected invoice yaml at {:?}",
+        invoice_yaml
+    );
 
     let full_invoice = invoice.collect(&config)?;
     let pdf_path = full_invoice.save_pdf(&config, false)?;
@@ -65,7 +69,11 @@ fn receipt_full_workflow_produces_pdf() -> anyhow::Result<()> {
 
     let receipts_dir = get_receipts_dir(&config)?;
     let receipt_yaml = receipts_dir.join("17.yaml");
-    assert!(receipt_yaml.is_file(), "expected receipt yaml at {:?}", receipt_yaml);
+    assert!(
+        receipt_yaml.is_file(),
+        "expected receipt yaml at {:?}",
+        receipt_yaml
+    );
 
     let full_receipt = receipt.collect(&config)?;
     let pdf_path = full_receipt.save_pdf(&config, false)?;
@@ -97,9 +105,16 @@ fn void_workflow_produces_void_pdf_and_reversal() -> anyhow::Result<()> {
     let pdf_before = std::fs::read(&original_pdf)?;
     let beancount_before = std::fs::read(&original_beancount)?;
 
-    let output = invoice.apply_void(DateString::try_new("2023-01-10".to_owned())?, &config, false)?;
+    let output = invoice.apply_void(
+        DateString::try_new("2023-01-10".to_owned())?,
+        &config,
+        false,
+    )?;
 
-    assert_eq!(output.pdf, get_pdfs_dir(&config)?.join("Invoice_TestUser_17_VOID.pdf"));
+    assert_eq!(
+        output.pdf,
+        get_pdfs_dir(&config)?.join("Invoice_TestUser_17_VOID.pdf")
+    );
     assert_valid_pdf(&output.pdf)?;
     assert_eq!(
         output.beancount,
@@ -110,7 +125,11 @@ fn void_workflow_produces_void_pdf_and_reversal() -> anyhow::Result<()> {
     let yaml = std::fs::read_to_string(get_invoices_dir(&config)?.join("17.yaml"))?;
     assert!(yaml.contains("voided: 2023-01-10"), "yaml was: {}", yaml);
 
-    assert_eq!(std::fs::read(&original_pdf)?, pdf_before, "original PDF modified");
+    assert_eq!(
+        std::fs::read(&original_pdf)?,
+        pdf_before,
+        "original PDF modified"
+    );
     assert_eq!(
         std::fs::read(&original_beancount)?,
         beancount_before,
@@ -130,12 +149,18 @@ fn void_failure_leaves_yaml_unvoided() -> anyhow::Result<()> {
     let invoice = sample_invoice(pdoc::id::Id::new("Missing Project".to_owned()))?;
     invoice.save(&config)?;
 
-    let result = invoice.apply_void(DateString::try_new("2023-01-10".to_owned())?, &config, false);
+    let result = invoice.apply_void(
+        DateString::try_new("2023-01-10".to_owned())?,
+        &config,
+        false,
+    );
     assert!(result.is_err());
 
     let yaml = std::fs::read_to_string(get_invoices_dir(&config)?.join("17.yaml"))?;
     assert!(!yaml.contains("voided"), "yaml was: {}", yaml);
-    assert!(!get_beancount_dir(&config)?.join("Invoice_17_void.beancount").exists());
+    assert!(!get_beancount_dir(&config)?
+        .join("Invoice_17_void.beancount")
+        .exists());
 
     Ok(())
 }
@@ -150,9 +175,11 @@ fn void_twice_fails() -> anyhow::Result<()> {
 
     let invoice = sample_invoice(project_ref)?;
     invoice.save(&config)?;
-    invoice
-        .clone()
-        .apply_void(DateString::try_new("2023-01-10".to_owned())?, &config, false)?;
+    invoice.clone().apply_void(
+        DateString::try_new("2023-01-10".to_owned())?,
+        &config,
+        false,
+    )?;
 
     let void_pdf = get_pdfs_dir(&config)?.join("Invoice_TestUser_17_VOID.pdf");
     let void_bc = get_beancount_dir(&config)?.join("Invoice_17_void.beancount");
@@ -161,7 +188,11 @@ fn void_twice_fails() -> anyhow::Result<()> {
 
     // Reload the saved (voided) invoice and try again.
     let voided = pdoc::invoice::Invoice::load(17, &config)?;
-    let result = voided.apply_void(DateString::try_new("2023-01-11".to_owned())?, &config, false);
+    let result = voided.apply_void(
+        DateString::try_new("2023-01-11".to_owned())?,
+        &config,
+        false,
+    );
     assert!(result.is_err());
     assert!(!void_pdf.exists(), "second void wrote a PDF");
     assert!(!void_bc.exists(), "second void wrote beancount");

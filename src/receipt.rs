@@ -40,6 +40,14 @@ pub struct Receipt {
     pub payment_method: String,
 }
 
+/// Invoices that can still receive a receipt: not voided and without one.
+fn payable_invoices(invoices: Vec<Invoice>, receipt_nums: &HashSet<u32>) -> Vec<Invoice> {
+    invoices
+        .into_iter()
+        .filter(|inv| !inv.is_voided() && !receipt_nums.contains(&inv.number))
+        .collect()
+}
+
 impl Receipt {
     pub fn list(config: &Config) -> anyhow::Result<Vec<u32>> {
         let receipts_dir = get_receipts_dir(config).context("getting receipts directory")?;
@@ -82,41 +90,36 @@ impl Receipt {
     }
 
     pub fn create_from_user_input(config: &Config) -> anyhow::Result<Self> {
-        let invoice_nums = Invoice::list(config)
-            .context("listing invoices")?
-            .into_iter()
-            .collect::<HashSet<_>>();
+        let invoice_nums = Invoice::list(config).context("listing invoices")?;
         let receipt_nums = Receipt::list(config)
             .context("listing receipts")?
             .into_iter()
             .collect::<HashSet<_>>();
 
-        let unpaid_invoice_nums = &invoice_nums - &receipt_nums;
+        // Silently skip invoices that could not be read.
+        let invoices = invoice_nums
+            .into_iter()
+            .filter_map(|number| Invoice::load(number, config).ok())
+            .collect::<Vec<_>>();
 
-        if unpaid_invoice_nums.len() == 0 {
-            bail!("All invoices have been paid!");
+        let payable = payable_invoices(invoices, &receipt_nums);
+
+        if payable.is_empty() {
+            bail!("No unpaid invoices.");
         }
 
-        let mut invoice_options: Vec<SelectOption<u32>> = unpaid_invoice_nums
+        let mut invoice_options: Vec<SelectOption<u32>> = payable
             .into_iter()
-            // // Load invoice from disk
-            // .map(Invoice::load)
-            // // Silently discard any invoices that
-            // // could not be read sucessfully.
-            // .filter_map(Result::ok)
-            .filter_map(|number| {
-                let inv = Invoice::load(number, config).ok()?;
+            .map(|inv| {
                 let description = format!(
                     "#{} on {} (due {}) for {}",
                     inv.number, inv.date, inv.due_date, inv.project_ref
                 );
 
-                let choice = SelectOption {
-                    value: number,
+                SelectOption {
+                    value: inv.number,
                     description,
-                };
-
-                Some(choice)
+                }
             })
             .collect();
 
@@ -244,5 +247,42 @@ impl FullReceipt {
             .context("generating receipt PDF")?;
 
         Ok(path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use time::macros::date;
+
+    use super::payable_invoices;
+    use crate::{id::Id, invoice::Invoice};
+
+    fn invoice(number: u32) -> Invoice {
+        Invoice {
+            number,
+            project_ref: Id::new("Manhattan".to_owned()),
+            date: date!(2023 - 02 - 17).try_into().unwrap(),
+            due_date: date!(2023 - 02 - 24).try_into().unwrap(),
+            items: Vec::new(),
+            conditions: None,
+            voided: None,
+        }
+    }
+
+    #[test]
+    fn test_payable_invoices_skips_voided_and_paid() -> anyhow::Result<()> {
+        let mut voided = invoice(2);
+        voided.void(date!(2023 - 02 - 20).try_into()?)?;
+        let invoices = vec![invoice(1), voided, invoice(3), invoice(4)];
+        let receipts: HashSet<u32> = [3].into_iter().collect();
+
+        let numbers: Vec<u32> = payable_invoices(invoices, &receipts)
+            .into_iter()
+            .map(|inv| inv.number)
+            .collect();
+        assert_eq!(numbers, vec![1, 4]);
+        Ok(())
     }
 }

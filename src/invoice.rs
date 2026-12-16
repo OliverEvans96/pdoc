@@ -144,6 +144,33 @@ impl Invoice {
         Ok(())
     }
 
+    /// Refuse to proceed if a receipt exists for this invoice.
+    pub fn ensure_no_receipt(&self, receipt_nums: &[u32]) -> anyhow::Result<()> {
+        if receipt_nums.contains(&self.number) {
+            anyhow::bail!(
+                "invoice {} already has a receipt; paid invoices cannot be voided",
+                self.number
+            );
+        }
+        Ok(())
+    }
+
+    /// Check an edited invoice before saving: it must not itself be voided,
+    /// and if its number changed it must not overwrite an existing voided invoice.
+    pub fn ensure_edit_allowed(
+        edited: &Invoice,
+        original_number: u32,
+        existing_at_new_number: Option<&Invoice>,
+    ) -> anyhow::Result<()> {
+        edited.ensure_editable()?;
+        if edited.number != original_number {
+            if let Some(existing) = existing_at_new_number {
+                existing.ensure_editable()?;
+            }
+        }
+        Ok(())
+    }
+
     pub fn void(&mut self, date: DateString) -> anyhow::Result<()> {
         if let Some(existing) = &self.voided {
             anyhow::bail!("invoice {} was already voided on {}", self.number, existing);
@@ -223,7 +250,7 @@ impl Invoice {
             .parse()
             .context("parsing invoice number")?;
 
-        let mut invoice = if Self::exists(invoice_number, config)? {
+        let invoice = if Self::exists(invoice_number, config)? {
             // Load invoice if number already exists
             let existing = Self::load(invoice_number, config)?;
             existing.ensure_editable()?;
@@ -284,9 +311,17 @@ impl Invoice {
             }
         };
 
-        invoice = invoice.edit_yaml().context("editing invoice yaml")?;
+        let edited = invoice.edit_yaml().context("editing invoice yaml")?;
 
-        Ok(invoice)
+        let existing_at_new_number =
+            if edited.number != invoice_number && Self::exists(edited.number, config)? {
+                Some(Self::load(edited.number, config)?)
+            } else {
+                None
+            };
+        Self::ensure_edit_allowed(&edited, invoice_number, existing_at_new_number.as_ref())?;
+
+        Ok(edited)
     }
 
     pub fn filename(&self) -> String {
@@ -331,7 +366,11 @@ impl FullInvoice {
     pub fn filename(&self) -> String {
         let name_no_whitespace = self.me.name.split_whitespace().collect::<Vec<_>>().join("");
 
-        let suffix = if self.invoice.is_voided() { "_VOID" } else { "" };
+        let suffix = if self.invoice.is_voided() {
+            "_VOID"
+        } else {
+            ""
+        };
 
         format!(
             "Invoice_{}_{}{}.pdf",
@@ -387,7 +426,10 @@ impl FullInvoice {
             total_cost_decimal = -total_cost_decimal;
             (
                 voided.to_beancount(),
-                format!("VOID Invoice #{} - {}", self.invoice.number, self.project.name),
+                format!(
+                    "VOID Invoice #{} - {}",
+                    self.invoice.number, self.project.name
+                ),
             )
         } else {
             (
@@ -588,6 +630,33 @@ mod test {
         let mut invoice = voidable_invoice();
         invoice.void(date!(2023 - 02 - 17).try_into()?)?;
         assert!(invoice.is_voided());
+        Ok(())
+    }
+
+    #[test]
+    fn test_ensure_no_receipt() {
+        let invoice = voidable_invoice();
+        assert!(invoice.ensure_no_receipt(&[1, 2]).is_ok());
+        let err = invoice.ensure_no_receipt(&[1, 5]).unwrap_err();
+        assert!(err.to_string().contains("already has a receipt"));
+    }
+
+    #[test]
+    fn test_ensure_edit_allowed() -> anyhow::Result<()> {
+        let open = voidable_invoice();
+        let mut voided = voidable_invoice();
+        voided.void(date!(2023 - 02 - 20).try_into()?)?;
+
+        // Plain edit of an open invoice.
+        assert!(Invoice::ensure_edit_allowed(&open, 5, None).is_ok());
+        // Editor added `voided:`.
+        assert!(Invoice::ensure_edit_allowed(&voided, 5, None).is_err());
+        // Renumbered onto a voided invoice.
+        let mut renumbered = voidable_invoice();
+        renumbered.number = 6;
+        assert!(Invoice::ensure_edit_allowed(&renumbered, 5, Some(&voided)).is_err());
+        // Renumbered onto an open invoice is allowed (pre-existing behavior).
+        assert!(Invoice::ensure_edit_allowed(&renumbered, 5, Some(&open)).is_ok());
         Ok(())
     }
 

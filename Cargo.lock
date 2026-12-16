@@ -960,6 +960,7 @@ dependencies = [
  "beancount-core",
  "beancount-parser",
  "beancount-render",
+ "chrono",
  "clap",
  "currency_rs",
  "directories",
