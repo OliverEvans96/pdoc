@@ -139,11 +139,7 @@ fn void_invoice(config: &Config, number: Option<u32>, show_tex: bool) -> anyhow:
         anyhow::bail!("voiding invoices with payments received is not supported (no refunds)");
     }
 
-    // Convert the invoice `DateString` to the `chrono` type used by inquire.
-    let min_date = chrono::NaiveDate::parse_from_str(&invoice.date.to_string(), "%Y-%m-%d")
-        .context("parsing invoice date")?;
     let chrono_date = inquire::DateSelect::new("Void date:")
-        .with_min_date(min_date)
         .prompt()
         .context("reading void date from user input")?;
     // Convert `chrono::Date` to `DateString`.
