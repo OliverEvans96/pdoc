@@ -328,7 +328,7 @@ impl FullInvoice {
         Ok(path)
     }
 
-    fn write_beancount_to<W: Write>(&self, writer: &mut W) -> anyhow::Result<()> {
+    fn build_transaction(&self, reverse: bool) -> anyhow::Result<Transaction<'_>> {
         let total_cost: f32 = self
             .invoice
             .items
@@ -337,9 +337,25 @@ impl FullInvoice {
             .sum();
         // TODO: proper decimal math
         let total_cost_str = format!("{:.2}", total_cost);
-        let total_cost_decimal = Decimal::from_str_exact(&total_cost_str)?;
+        let mut total_cost_decimal = Decimal::from_str_exact(&total_cost_str)?;
 
-        let date = self.invoice.date.to_beancount();
+        let (date, narration) = if reverse {
+            let voided = self
+                .invoice
+                .voided
+                .as_ref()
+                .context("invoice has not been voided")?;
+            total_cost_decimal = -total_cost_decimal;
+            (
+                voided.to_beancount(),
+                format!("VOID Invoice #{} - {}", self.invoice.number, self.project.name),
+            )
+        } else {
+            (
+                self.invoice.date.to_beancount(),
+                format!("Invoice #{} - {}", self.invoice.number, self.project.name),
+            )
+        };
         let account_name: String = self
             .client
             .name
@@ -347,7 +363,6 @@ impl FullInvoice {
             .chars()
             .filter(|c| c.is_alphanumeric())
             .collect();
-        let narration = format!("Invoice #{} - {}", self.invoice.number, self.project.name);
         let src_account = Account::builder()
             .ty(AccountType::Income)
             .parts([account_name.into()].to_vec())
@@ -374,11 +389,39 @@ impl FullInvoice {
             .narration(narration.into())
             .build();
 
-        let renderer = BasicRenderer::new();
+        Ok(txn)
+    }
 
-        renderer.render(&txn, writer)?;
+    fn write_beancount_to<W: Write>(&self, writer: &mut W) -> anyhow::Result<()> {
+        let txn = self.build_transaction(false)?;
+        BasicRenderer::new().render(&txn, writer)?;
 
         Ok(())
+    }
+
+    fn write_void_beancount_to<W: Write>(&self, writer: &mut W) -> anyhow::Result<()> {
+        let txn = self.build_transaction(true)?;
+        BasicRenderer::new().render(&txn, writer)?;
+
+        Ok(())
+    }
+
+    pub fn write_void_beancount_to_string(&self) -> anyhow::Result<String> {
+        let mut buf = Vec::<u8>::new();
+        self.write_void_beancount_to(&mut buf)?;
+
+        Ok(String::from_utf8(buf)?)
+    }
+
+    pub fn save_void_beancount(&self, config: &Config) -> anyhow::Result<PathBuf> {
+        let beancount_dir = get_beancount_dir(config).context("getting beancount directory")?;
+        let filename = format!("Invoice_{}_void.beancount", self.invoice.number);
+        let out_path = beancount_dir.join(&filename);
+        // Render before creating the file so a failure leaves nothing behind.
+        let contents = self.write_void_beancount_to_string()?;
+        std::fs::write(&out_path, contents)?;
+
+        Ok(out_path)
     }
 
     pub fn write_beancount_to_string(&self) -> anyhow::Result<String> {
@@ -689,5 +732,64 @@ items: []
         assert_eq!(expected_ledger, ledger);
 
         Ok(())
+    }
+
+    #[test]
+    fn test_void_beancount_reverses_amounts() -> anyhow::Result<()> {
+        let mut full_invoice = create_full_test_invoice();
+        full_invoice
+            .invoice
+            .void(DateString::try_new("2023-02-01".to_owned()).unwrap())?;
+
+        let beancount_string = full_invoice.write_void_beancount_to_string()?;
+
+        let ledger = beancount_parser::parse(&beancount_string)?;
+
+        let date = beancount_core::Date::from_str_unchecked("2023-02-01");
+        let src_account = Account::builder()
+            .ty(AccountType::Income)
+            .parts([Cow::Borrowed("TestClient1")].to_vec())
+            .build();
+        let dst_account = Account::builder()
+            .ty(AccountType::Assets)
+            .parts([Cow::Borrowed("AccountsReceivable")].to_vec())
+            .build();
+        let amount = Amount::builder()
+            .num(Decimal::from_str_exact("-29.50").unwrap())
+            .currency("USD".into())
+            .build();
+        let src_posting = Posting::builder()
+            .account(src_account)
+            .units(amount.clone().into())
+            .build();
+        let dst_posting = Posting::builder()
+            .account(dst_account)
+            .units(amount.into())
+            .build();
+        let txn = Transaction::builder()
+            .date(date)
+            .postings([src_posting, dst_posting].to_vec())
+            .narration("VOID Invoice #17 - Test Project #1".into())
+            .source(Some(
+                r#"2023-02-01 * "VOID Invoice #17 - Test Project #1"
+	Income:TestClient1	-29.50 USD
+	Assets:AccountsReceivable	-29.50 USD
+"#,
+            ))
+            .build();
+
+        let directive = Directive::Transaction(txn);
+        let expected_ledger = Ledger::builder().directives([directive].to_vec()).build();
+
+        assert_eq!(expected_ledger, ledger);
+
+        Ok(())
+    }
+
+    #[test]
+    fn test_void_beancount_requires_voided() {
+        let full_invoice = create_full_test_invoice();
+
+        assert!(full_invoice.write_void_beancount_to_string().is_err());
     }
 }
