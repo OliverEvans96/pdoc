@@ -77,6 +77,13 @@ pub struct Invoice {
     pub voided: Option<DateString>,
 }
 
+/// Paths of the files produced by voiding an invoice.
+#[derive(Clone, Debug)]
+pub struct VoidOutput {
+    pub pdf: PathBuf,
+    pub beancount: PathBuf,
+}
+
 impl Invoice {
     pub fn list(config: &Config) -> anyhow::Result<Vec<u32>> {
         let invoices_dir = get_invoices_dir(config).context("getting invoices directory")?;
@@ -152,6 +159,33 @@ impl Invoice {
         }
         self.voided = Some(date);
         Ok(())
+    }
+
+    /// Void this invoice: render the VOID PDF, write the reversing beancount
+    /// entry, and only then save the YAML, so a failure leaves the invoice
+    /// unvoided and retryable.
+    pub fn apply_void(
+        mut self,
+        date: DateString,
+        config: &Config,
+        show_tex: bool,
+    ) -> anyhow::Result<VoidOutput> {
+        self.void(date)?;
+
+        let full_invoice = self
+            .clone()
+            .collect(config)
+            .context("collecting all invoice information")?;
+        let pdf = full_invoice
+            .save_pdf(config, show_tex)
+            .context("saving void invoice PDF")?;
+        let beancount = full_invoice
+            .save_void_beancount(config)
+            .context("saving void beancount file")?;
+
+        self.save(config).context("saving voided invoice yaml")?;
+
+        Ok(VoidOutput { pdf, beancount })
     }
 
     pub fn edit_yaml(&self) -> anyhow::Result<Self> {

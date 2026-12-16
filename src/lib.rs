@@ -4,7 +4,9 @@ use cli::print_title;
 use config::Config;
 use project::Project;
 
-use crate::{client::Client, invoice::Invoice, receipt::Receipt};
+use crate::{
+    client::Client, date::DateString, invoice::Invoice, receipt::Receipt, storage::find_invoice,
+};
 
 pub mod address;
 pub mod cli;
@@ -31,6 +33,14 @@ enum Command {
     ListClients,
     /// Generate an invoice.
     Invoice {
+        /// Print latex source before rendering
+        #[arg(long)]
+        show_tex: bool,
+    },
+    /// Void an invoice.
+    Void {
+        /// Invoice number to void (prompts if omitted)
+        number: Option<u32>,
         /// Print latex source before rendering
         #[arg(long)]
         show_tex: bool,
@@ -85,6 +95,65 @@ fn generate_invoice(config: &Config, show_tex: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
+fn void_invoice(config: &Config, number: Option<u32>, show_tex: bool) -> anyhow::Result<()> {
+    let number = match number {
+        Some(number) => number,
+        None => {
+            let mut open_numbers = Vec::new();
+            for n in Invoice::list(config).context("listing invoices")? {
+                let invoice = Invoice::load(n, config).context("loading invoice")?;
+                if !invoice.is_voided() {
+                    open_numbers.push(n);
+                }
+            }
+            open_numbers.sort_unstable();
+            if open_numbers.is_empty() {
+                anyhow::bail!("no invoices to void");
+            }
+            inquire::Select::new("Invoice to void:", open_numbers)
+                .prompt()
+                .context("reading invoice number from user input")?
+        }
+    };
+
+    let invoice = find_invoice(number, config).context("finding invoice")?;
+    if invoice.is_voided() {
+        anyhow::bail!("invoice {} is already voided", number);
+    }
+
+    let paid = inquire::Confirm::new("Has any payment been received on this invoice?")
+        .with_default(false)
+        .prompt()
+        .context("reading payment confirmation from user input")?;
+    if paid {
+        anyhow::bail!("voiding invoices with payments received is not supported (no refunds)");
+    }
+
+    let chrono_date = inquire::DateSelect::new("Void date:")
+        .prompt()
+        .context("reading void date from user input")?;
+    // Convert `chrono::Date` to `DateString`.
+    let void_date = DateString::try_new(chrono_date.to_string())
+        .context("parsing void DateString from user input")?;
+
+    let confirmed = inquire::Confirm::new(&format!("Void invoice #{}?", number))
+        .with_default(false)
+        .prompt()
+        .context("reading confirmation from user input")?;
+    if !confirmed {
+        anyhow::bail!("aborted; invoice not voided");
+    }
+
+    println!("\nGenerating void PDF...");
+    let output = invoice
+        .apply_void(void_date, config, show_tex)
+        .context("voiding invoice")?;
+    println!("Void invoice PDF saved to {:?}", output.pdf);
+    println!("Reversing beancount file saved to {:?}", output.beancount);
+
+    Ok(())
+}
+
 fn generate_receipt(config: &Config, show_tex: bool) -> anyhow::Result<()> {
     let receipt =
         Receipt::create_from_user_input(config).context("creating receipt from user input")?;
@@ -133,6 +202,7 @@ pub fn run() -> anyhow::Result<()> {
         Command::Client => get_or_create_client(&config)?,
         Command::ListClients => list_clients(&config)?,
         Command::Invoice { show_tex } => generate_invoice(&config, show_tex)?,
+        Command::Void { number, show_tex } => void_invoice(&config, number, show_tex)?,
         Command::Receipt { show_tex } => generate_receipt(&config, show_tex)?,
         Command::Project => get_or_create_project(&config)?,
     }

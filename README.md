@@ -25,3 +25,11 @@ When both fields are set, new invoices for that project skip the payment-term pr
 
 This program requires `latexmk` to be available on the system to render PDFs (via the `texrender` crate).
 Integration tests that exercise PDF generation also require `latexmk` on `PATH` (`cargo test` will fail if it is missing). The Nix dev shell (`nix develop`) includes a TeX environment suitable for running those tests.
+
+## Voiding an invoice
+
+`pdoc void [number]` marks an invoice void. It records `voided: <date>` in the invoice YAML, renders a PDF with a diagonal VOID overlay (`Invoice_<Name>_<n>_VOID.pdf`), and writes a reversing beancount entry (`Invoice_<n>_void.beancount`) dated the void date with both amounts negated. The original PDF and beancount file are left untouched. A voided invoice cannot be edited, and its number is never reused.
+
+Only unpaid invoices can be voided; `pdoc void` asks whether any payment has been received and aborts if so (refunds are not supported).
+
+Tip: if you issue a replacement invoice, add "Supersedes invoice #N" to its terms and conditions.
