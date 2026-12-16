@@ -71,6 +71,7 @@
               (texliveMedium.withPackages (ps: with ps; [
                 latexmk
                 lato
+                fontaxes
                 tfrupee
                 datenumber
                 footmisc
