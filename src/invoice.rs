@@ -297,7 +297,12 @@ impl FullInvoice {
     pub fn filename(&self) -> String {
         let name_no_whitespace = self.me.name.split_whitespace().collect::<Vec<_>>().join("");
 
-        format!("Invoice_{}_{}.pdf", name_no_whitespace, self.invoice.number)
+        let suffix = if self.invoice.is_voided() { "_VOID" } else { "" };
+
+        format!(
+            "Invoice_{}_{}{}.pdf",
+            name_no_whitespace, self.invoice.number, suffix
+        )
     }
 
     fn render_pdf(&self, pdf_output_path: impl AsRef<Path>, show_tex: bool) -> anyhow::Result<()> {
@@ -731,6 +736,32 @@ items: []
 
         assert_eq!(expected_ledger, ledger);
 
+        Ok(())
+    }
+
+    #[test]
+    fn test_filename_void_suffix() -> anyhow::Result<()> {
+        let mut full_invoice = create_full_test_invoice();
+        assert_eq!(full_invoice.filename(), "Invoice_TestUser_17.pdf");
+        full_invoice
+            .invoice
+            .void(date!(2023 - 02 - 01).try_into().unwrap())?;
+        assert_eq!(full_invoice.filename(), "Invoice_TestUser_17_VOID.pdf");
+        Ok(())
+    }
+
+    #[test]
+    fn test_template_has_void_overlay_only_when_voided() -> anyhow::Result<()> {
+        use askama::Template;
+        let mut full_invoice = create_full_test_invoice();
+        let before = Template::render(&full_invoice)?;
+        assert!(!before.contains("% VOID-OVERLAY"));
+        full_invoice
+            .invoice
+            .void(date!(2023 - 02 - 01).try_into().unwrap())?;
+        let after = Template::render(&full_invoice)?;
+        assert!(after.contains("% VOID-OVERLAY"));
+        assert!(after.contains("{VOID}"));
         Ok(())
     }
 

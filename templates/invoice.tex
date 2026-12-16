@@ -23,6 +23,8 @@
 	10pt, % Default font size, available sizes are: 8pt, 9pt, 10pt, 11pt, 12pt, 14pt, 17pt and 20pt
 ]{CSMinimalInvoice}
 
+\usepackage{tikz} % Used for the VOID overlay on voided invoices
+
 %---------------------------------------------------------------------------------
 %	INVOICE SETTINGS
 %---------------------------------------------------------------------------------
@@ -66,6 +68,13 @@
 %---------------------------------------------------------------------------------
 
 \begin{document}
+
+{% if invoice.is_voided() %}
+% VOID-OVERLAY
+\begin{tikzpicture}[remember picture, overlay]
+	\node[rotate=45, text=red!60, opacity=0.25, font=\fontsize{150}{150}\selectfont\bfseries] at (current page.center) {VOID};
+\end{tikzpicture}
+{% endif %}
 
 \setstretch{1.2} % Increase line spacing
 
